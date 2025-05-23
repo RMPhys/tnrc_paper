@@ -321,14 +321,14 @@ Computes the value of the VPT (Value Prediction Time) for a given target and pre
 # Arguments
 - `target`: target
 - `prediction`: prediction
-- `lyap_time`: Lyapunov time
+- `lyap_exp`: Lyapunov exponent
 - `dt`: time step
 - `E_bar`: average error
 - `threshold`: threshold for the error
 # Returns
 - value of the VPT
 """
-function compute_VPT(target,prediction,lyap_time,dt,E_bar,threshold=0.2)
+function compute_VPT(target,prediction,lyap_exp,dt,E_bar,threshold=0.2)
     """From the 2024 paper of https://github.com/awikner/res-noise-stabilization"""
     error = 0.0
     step = 1
@@ -336,7 +336,7 @@ function compute_VPT(target,prediction,lyap_time,dt,E_bar,threshold=0.2)
         error = norm(target[step,:]-prediction[step,:])/E_bar
         step += 1
     end
-    return (step-1)*dt/lyap_time
+    return (step-1)*dt*lyap_exp
 end
 
 

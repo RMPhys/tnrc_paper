@@ -242,13 +242,9 @@ Function to autonomously predict the output of the ESN model in a closed-loop sc
 function pred_closedloop(model::ESNModel,u1::Vector{Float64},weights::Matrix{Float64},x0::Vector{Float64},Ntest::Int64)   
     l = size(weights,2)
     yhat = Matrix{Float64}(undef,Ntest,l)
-    x = Vector{Float64}(undef,model.Nr)
-    # First step
-    x  = dynamics(model,x0,u1)
-    yhat[1,:] = transpose(weights[1:end-1,:])*x .+ weights[end,:]
-    u = yhat[1,:] 
-    # Next steps
-    for t=2:Ntest
+    x = 1*x0
+    u = 1*u1
+    for t=1:Ntest
         x  = dynamics(model,x,u)
         yhat[t,:] = transpose(weights[1:end-1,:])*x .+ weights[end,:]
         u = yhat[t,:]
@@ -274,8 +270,7 @@ function train(model::ESNModel,u::Matrix{Float64},y::Matrix{Float64},N::Int64,wa
     x0 = washout_phase(model,u[1:washout,:],washout)
     # Training phase
     RES = RES_construct(model,u[washout+1:N,:],x0,N-washout)
-    RESplusone = hcat(RES,ones(Float64,size(RES, 1)))
-    weights = regression(RESplusone,y[washout+1:N,:],model.λ) 
+    weights = regression(RES,y[washout+1:N,:],model.λ) 
     return weights,RES[end,:]
 end
 
@@ -326,8 +321,13 @@ function regression(A::Matrix{Float64},y::Matrix{Float64})
 end
 
 function regression(A::Matrix{Float64},y::Matrix{Float64},λ::Float64) 
-    weights = (transpose(A)*A + λ*I)\(transpose(A)*y)
-    return weights
+    ymean = mean(y,dims=1) 
+    ycenter = y .- ymean #centered y
+    Amean = mean(A,dims=1)
+    Acenter = A .- Amean #centered A
+    weights = (transpose(Acenter)*Acenter + λ*I)\(transpose(Acenter)*ycenter)
+    intercept = ymean - Amean*weights
+    return vcat(weights,intercept)
 end
 
 

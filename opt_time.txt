@@ -1,7 +1,7 @@
 ESN (2 cores):
-real	3047m28,638s
-user	3281m9,977s
-sys	721m35,238s
+real	3067m19,061s
+user	3339m37,247s
+sys	719m23,058s
 
 TN (2 cores):
 real	66m41,681s

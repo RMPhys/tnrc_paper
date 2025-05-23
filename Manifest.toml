@@ -1,8 +1,8 @@
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.10.7"
+julia_version = "1.10.6"
 manifest_format = "2.0"
-project_hash = "ff4cfdf835ec9d5ba29262f99c5650cc49976f15"
+project_hash = "9584fb90aeab3e1cee786a059b36566c43480e99"
 
 [[deps.AbstractFFTs]]
 deps = ["LinearAlgebra"]
