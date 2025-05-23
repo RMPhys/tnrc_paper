@@ -1,4 +1,5 @@
-# Tensor Networks for chaotic time-series prediction
+# A tensor network approach for chaotic time series
+prediction
 
 Julia and python project to use tensor networks (TN) for chaotic time-series prediction. The codes are an adaptation of the original TN models of the following repositories: [MVMALS](https://github.com/kbatseli/MVMALS) and [SymmetricVolterra](https://github.com/kbatseli/SymmetricVolterra). We also include some echo-state network (ESN) models for benchmarking. The dataset is taken from the original repository [dysts](https://github.com/williamgilpin/dysts), and we used the code of [pysindy](https://github.com/dynamicslab/pysindy/blob/master/examples/16_noise_robustness/16_benchmark_paper.ipynb) (in the notebook `datasets.ipynb`) to select only the 70 models we are interested in.
 
