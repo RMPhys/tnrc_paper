@@ -2,8 +2,7 @@
     Common
 
 Author: Rodrigo Martínez-Peña, rodrigo.martinez@dipc.org 
-This module contains all the functions that are common to the different TN modes. 
-Mostly functions that act over matrices.
+This module contains all the functions that are common to the different models. 
 """
 
 module Common
@@ -13,12 +12,8 @@ using Statistics # For the mean function.
 
 abstract type Metric end
 
-@kwdef struct Metric_sMAPE <: Metric
-    name::String = "sMAPE"
-end 
-
-@kwdef struct Metric_NRMSE <: Metric
-    name::String = "NRMSE"
+@kwdef struct Metric_NMSE <: Metric
+    name::String = "NMSE"
 end 
 
 @kwdef struct Metric_Wass <: Metric
@@ -217,91 +212,6 @@ function khatr(matrices...)
     end
 end
 
-
-"""
-    NRMSE(target,prediction,steps)
-Computes a single value of the normalized root mean square error
-for a window of time steps and for a given target and prediction. 
-With accumulation of the error over time steps.
-
-# Arguments
-- `target`: target
-- `prediction`: prediction
-- `steps`: number of time steps
-"""
-function NRMSE(target,prediction,steps)
-    σ2 = 0.0
-    error = 0.0
-    for i=1:steps
-        error += norm(target[i,:]-prediction[i,:])^2
-        σ2 += norm(target[i,:])^2
-    end
-    error = sqrt(error/σ2)
-    return error
-end
-
-"""
-    NRMSE_steps(target,prediction,steps)
-Computes the error normalized root mean square error at different 
-time steps for a given target and prediction. 
-Without accumulation of the error over time steps.
-
-# Arguments
-- `target`: target
-- `prediction`: prediction
-- `steps`: number of time steps
-"""
-function NRMSE_steps(target,prediction,steps)
-    error_list = Vector{Float64}(undef,steps)
-    σ2_list = Vector{Float64}(undef,steps)
-    for i=1:steps
-        error_list[i] = norm(target[i,:]-prediction[i,:])^2
-        σ2_list[i] = norm(target[i,:])^2
-    end
-    error_list .= sqrt.(error_list./σ2_list)
-    return error_list
-end
-
-"""
-    sMAPE(target,prediction,steps)
-Computes the symmetric mean absolute percent error 
-at different time steps for a given target and prediction. 
-With accumulation of the error over time steps.
-
-# Arguments
-- `target`: target
-- `prediction`: prediction
-- `steps`: number of time steps
-"""
-function sMAPE(target,prediction,steps)
-    error = 0.0
-    for i=1:steps
-        error += norm(target[i,:]-prediction[i,:])/(norm(target[i,:])+norm(prediction[i,:]))
-    end 
-    return 200 *error/steps
-end
-
-"""
-    sMAPE_steps(target,prediction,steps)
-Computes the symmetric mean absolute percent error 
-at different time steps for a given target and prediction. 
-With accumulation of the error over time steps.
-
-# Arguments
-- `target`: target
-- `prediction`: prediction
-- `steps`: number of time steps
-"""
-function sMAPE_steps(target,prediction,steps)
-    error_list = Vector{Float64}(undef,steps)
-    error = 0.0
-    for i=1:steps
-        error += norm(target[i,:]-prediction[i,:])/(norm(target[i,:])+norm(prediction[i,:]))
-        error_list[i] = error/i
-    end 
-    return 200 .* error_list
-end
-
 """
     compute_E_bar(u::Matrix{Float64},N::Int64)
 Computes the average error between targets from the training and warming-up data set.
@@ -329,7 +239,6 @@ Computes the value of the VPT (Value Prediction Time) for a given target and pre
 - value of the VPT
 """
 function compute_VPT(target,prediction,lyap_exp,dt,E_bar,threshold=0.2)
-    """From the 2024 paper of https://github.com/awikner/res-noise-stabilization"""
     error = 0.0
     step = 1
     while error < threshold && step < length(target[:,1])
@@ -352,24 +261,17 @@ Computes the value of a given metric for a target and prediction
 # Returns
 - value of the metric
 """
-function metric_val(metric::Metric_sMAPE,target,prediction,steps)
-    error = 0.0
-    for i=1:steps
-        error += norm(target[i,:]-prediction[i,:])/(norm(target[i,:])+norm(prediction[i,:]))
-    end 
-    return 200 *error/steps
-end
-
-function metric_val(metric::Metric_NRMSE,target,prediction,steps)
+function metric_val(metric::Metric_NMSE,target,prediction,steps)
     σ2 = 0.0
     error = 0.0
     for i=1:steps
         error += norm(target[i,:]-prediction[i,:])^2
         σ2 += norm(target[i,:])^2
     end
-    error = sqrt(error/σ2)
+    error = error/σ2
     return error
 end
+
 
 function metric_val(metric::Metric_Wass,target,prediction,steps)
     dist = WelchOptimalTransportDistance(p=2)

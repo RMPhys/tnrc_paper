@@ -9,62 +9,30 @@ module ESNmodule
 include("packgs.jl")
 using Distributions # For the uniform distribution
 using Random # For rand() with seed
-using Graphs # For the erdos_renyi function
 abstract type ESNModel end
 
 """
-    build_ρW(Wtype::Symbol,Nr::Int64,D::Float64,ρ::Float64)
+    build_ρW(Nr::Int64,ρ::Float64)
 Function to build the reservoir matrix W.
 
 # Arguments:
 
-- `Wtype::Symbol`: Type of the reservoir matrix.
 - `Nr::Int64`: Number of reservoir nodes.
-- `D::Float64`: Density of the reservoir matrix.
 - `ρ::Float64`: Spectral radius of the reservoir matrix.
 
 # Returns:
 
 - `ρW::Matrix{Float64}`: Reservoir matrix.
 """
-function build_ρW(Wtype::Symbol,Nr::Int64,D::Float64,ρ::Float64)
+function build_ρW(Nr::Int64,ρ::Float64)
     Random.seed!(42) # setting the random seed
-    if Wtype == :Uniform
-        W = rand(Uniform(-1.0,1.0),Nr,Nr)
-    elseif Wtype == :ER
-        W = Matrix{Float64}(adjacency_matrix(erdos_renyi(Nr,D)))
-    else
-        error("Wtype must be either :Uniform or :ER")
-    end
+    W = rand(Uniform(-1.0,1.0),Nr,Nr)
     λmax = maximum(abs.(eigvals(W)))
     ρW = W/λmax #normalize by the spectral radius of W
     ρW = ρ*ρW # scale with the desired spectral radius
     return ρW
 end
 
-
-"""
-    build_ESNModel(hyparam::Tuple{Int64, Vararg{Float64}},p::Int64,Wtype::Symbol,ESNtype::Symbol)
-Function to build the ESN model.
-# Arguments:
-- `hyparam::Tuple{Int64, Vararg{Float64}}`: Tuple with the hyperparameters.
-- `p::Int64`: Input dimension.
-- `Wtype::Symbol`: Type of the reservoir matrix.
-- `ESNtype::Symbol`: Type of the ESN model.
-# Returns:
-- `ESNModel`: An instance of the ESN model.
-"""
-function build_ESNModel(hyparam::Tuple{Int64, Vararg{Float64}},p::Int64,Wtype::Symbol,ESNtype::Symbol)
-    if ESNtype == :ESNVanilla
-        return ESNVanilla(hyparam...,p,Wtype)
-    elseif ESNtype == :ESNLeaky
-        return ESNLeaky(hyparam...,p,Wtype)
-    elseif ESNtype == :ESNLeakyOffset
-        return ESNLeakyOffset(hyparam...,p,Wtype)
-    else
-        error("ESNtype must be either :ESNVanilla, :ESNLeaky or :ESNLeakyOffset")
-    end
-end
 
 #########################ESNVanilla################################
 """
@@ -91,10 +59,10 @@ struct ESNVanilla <: ESNModel
     λ :: Float64
     Nr :: Int64
     name :: String
-    function ESNVanilla(Nr::Int64,D::Float64,ρ::Float64,g::Float64,λ::Float64,p::Int64,Wtype::Symbol)
+    function ESNVanilla(ρ::Float64,λ::Float64,Nr::Int64,g::Float64,p::Int64)
         Random.seed!(42) # setting the random seed
         gv = rand(Uniform(-g,g),Nr,p)
-        ρW = build_ρW(Wtype,Nr,D,ρ)
+        ρW = build_ρW(Nr,ρ)
         return new(ρW,gv,λ,Nr,"ESNVanilla")
     end
 end   
@@ -102,88 +70,6 @@ end
 function dynamics(model::ESNVanilla,xin::Vector{Float64},uin::Vector{Float64})
     return tanh.(model.ρW * xin .+ model.gv * uin)
 end 
-
-#########################ESNLeaky################################
-
-"""
-    ESNLeaky <: ESNModel
-ESNLeaky(Nr::Int64,ρ::Float64,g::Float64,ϵ::Float64,p::Int64)
-Constructor for the ESN model with leaky rate.
-
-# Arguments:
-
-- `Nr::Int64`: Number of reservoir nodes.
-- `W::Matrix{Float64}`: reservoir matrix.
-- `ρ::Float64`: Reservoir connectivity.
-- `g::Float64`: Input connectivity.
-- `λ::Float64`: Regularization hyperparameter.
-- `ϵ::Float64`: Leak rate.
-- `p::Int64`: Input dimension.
-
-# Returns:
-- `ESNLeaky`: An instance of the ESNLeaky model.
-"""
-struct ESNLeaky <: ESNModel 
-    ρW :: Matrix{Float64}
-    gv :: Matrix{Float64}
-    λ :: Float64
-    ϵ :: Float64
-    Nr :: Int64
-    name :: String
-    function ESNLeaky(Nr::Int64,D::Float64,ρ::Float64,g::Float64,λ::Float64,ϵ::Float64,p::Int64,Wtype::Symbol)
-        Random.seed!(42) # setting the random seed
-        gv = rand(Uniform(-g,g),Nr,p)
-        ρW = build_ρW(Wtype,Nr,D,ρ)
-        return new(ρW,gv,λ,ϵ,Nr,"ESNLeaky")
-    end
-end  
-
-function dynamics(model::ESNLeaky,xin::Vector{Float64},uin::Vector{Float64})
-    return model.ϵ .* tanh.(model.ρW * xin .+ model.gv * uin) .+ (1.0-model.ϵ) .* xin
-end 
-
-#########################ESNLeakyOffset################################
-
-"""
-    ESNLeakyOffset <: ESNModel
-ESNLeakyOffset(Nr::Int64,ρ::Float64,g::Float64,ϵ::Float64,b::Float64,p::Int64)
-Constructor for the ESN with leaky rate and offset.
-
-# Arguments:
-
-- `Nr::Int64`: Number of reservoir nodes.
-- `W::Matrix{Float64}`: reservoir matrix.
-- `ρ::Float64`: Reservoir connectivity.
-- `g::Float64`: Input connectivity.
-- `λ::Float64`: Regularization hyperparameter.
-- `ϵ::Float64`: Leak rate.
-- `b::Float64`: Offset.
-- `p::Int64`: Input dimension.
-
-# Returns:
-- `ESNLeakyOffset`: An instance of the ESNLeakyOffset model.
-"""
-struct ESNLeakyOffset <: ESNModel 
-    ρW :: Matrix{Float64}
-    gv :: Matrix{Float64}
-    λ :: Float64
-    ϵ :: Float64
-    offset :: Vector{Float64}
-    Nr :: Int64
-    name :: String
-    function ESNLeakyOffset(Nr::Int64,D::Float64,ρ::Float64,g::Float64,λ::Float64,ϵ::Float64,b::Float64,p::Int64,Wtype::Symbol)
-        Random.seed!(42) # setting the random seed
-        gv = rand(Uniform(-g,g),Nr,p)
-        ρW = build_ρW(Wtype,Nr,D,ρ)
-        offset = rand(Uniform(-b,b),Nr)
-        return new(ρW,gv,λ,ϵ,offset,Nr,"ESNLeakyOffset")
-    end
-end  
-
-function dynamics(model::ESNLeakyOffset,xin::Vector{Float64},uin::Vector{Float64})
-    return model.ϵ .* tanh.(model.ρW * xin .+ model.gv * uin .+ model.offset) .+ (1.0-model.ϵ) .* xin
-end 
-
 
 ###############################################################################
 
@@ -293,33 +179,16 @@ function pred_openloop(model::ESNModel,u::Matrix{Float64},weights::Matrix{Float6
     return yhat 
 end
 
-
-
 """
-    regression(A,y)
-    regression(A,y,λ)
-
-Returns the ridgeless regression weights `weights` using the matrix `A` and vector `y` if 
-no ridge penalty is provided. If a ridge penalty `λ` is provided, the function returns the
-ridge regression weights. 
+        regression(A::Matrix{Float64},y::Matrix{Float64},λ::Float64)
+Function to perform ridge regression.
 # Arguments:
-    A::Matrix{Float64} : Linear subsystem matrix.
-    y::Matrix{Float64} : Linear subsystem vector (with shape M × 1).
-    λ::Float64 : Ridge penalty.
+- `A::Matrix{Float64}`: Design matrix.
+- `y::Matrix{Float64}`: Target matrix.
+- `λ::Float64`: Regularization hyperparameter.
 # Returns:
-    weights::Matrix{Float64} : Regression weights.
+- `weights::Matrix{Float64}`: Regression weights.
 """
-function regression(A::Matrix{Float64},y::Matrix{Float64}) 
-    covar = transpose(A)*A
-    dims = size(covar,1)
-    if rank(A) == dims
-        weights = (covar)\(transpose(A)*y) 
-    else
-        weights = pinv(A)*y
-    end
-    return weights
-end
-
 function regression(A::Matrix{Float64},y::Matrix{Float64},λ::Float64) 
     ymean = mean(y,dims=1) 
     ycenter = y .- ymean #centered y

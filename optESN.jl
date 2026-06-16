@@ -8,6 +8,7 @@ import .Common
 using NPZ # For loading data
 using ArgParse
 
+
 const folder_in = "data"
 const folder_out = "output"
 
@@ -19,82 +20,59 @@ function get_parse()
     s = ArgParseSettings()
 
     @add_arg_table! s begin
-        "--Wtype"
-            help = "Type of connectivity matrix"
-            range_tester = in(["Uniform","ER"])
+        "--metric"
+            help = "Type of metric for the validation"
+            range_tester = in(["Wass","NMSE"])
             arg_type = String
             required = true
 
-        "--ESNtype"
-            help = "ESN model"
-            range_tester = in(["ESNVanilla","ESNLeaky","ESNLeakyOffset"])
+        "--task"
+            help = "Type of task for the validation"
+            range_tester = in(["Memory","Memoryless"])
             arg_type = String
             required = true
     end
     return parse_args(ARGS, s)
 end
 
-"""
-    build_hyparam(allhyparam::Tuple{Vector{Int64}, Vararg{Vector{Float64}}},ESNtype::Symbol)
-    Build the hyperparameters for the ESN model.
-# Arguments:
-- allhyparam: Tuple with the hyperparameters
-- ESNtype: ESN model
-# Output:
-- hyparam: hyperparameters for the ESN model
-"""
-function build_hyparam(allhyparam::Tuple{Vector{Int64}, Vararg{Vector{Float64}}},ESNtype::Symbol)
-    if ESNtype == :ESNVanilla
-        return collect(Iterators.product(allhyparam[1:5]...))
-    elseif ESNtype == :ESNLeaky
-        return collect(Iterators.product(allhyparam[1:6]...))
-    elseif ESNtype == :ESNLeakyOffset
-        return collect(Iterators.product(allhyparam[1:7]...))
-    else
-        error("ESNtype must be either :ESNVanilla, :ESNLeaky or :ESNLeakyOffset")
-    end
-end
 
 
 """
-    param_scanning(metric::Common.Metric,Nwtr::Int64,washout::Int64,Nval::Int64,Wtype::Symbol,ESNtype::Symbol,systems_list,number_systems,p_list,hyparam)
-    Grid search of the hyperparameters for the ESN model.
-    The function returns the indices of the hyperparameters that minimize the metric.
-# Arguments:
-- metric: metric for the validation
-- Nwtr: number of training points
-- washout: washout for the training
-- Nval: number of validation points
-- Wtype: type of the connectivity matrix
-- ESNtype: ESN model
-- systems_list: list of the systems in alphabetic order
-- number_systems: number of systems
-- p_list: list of the hyperparameters p
-- hyparam: hyperparameters for the ESN model
-# Output:
-- ind_list: indices of the hyperparameters that minimize the metric
-"""
-function param_scanning(metric::Common.Metric,Nwtr::Int64,washout::Int64,Nval::Int64,Wtype::Symbol,ESNtype::Symbol,systems_list,number_systems,p_list,hyparam)
-    error_ = Vector{Float64}(undef,length(hyparam))
+        param_scanning(metric::Common.Metric,Nwtr::Int64,washout::Int64,Nval::Int64,systems_list::Vector{String},p_list::Vector{Int64},hyparam::Matrix{Tuple{Float64,Float64,Int64,Float64}},nslices::Int64)
+        Function for the optimization of the ESN model. It scans the hyperparameter space and returns the indices of the best hyperparameters for each system.
+    """
+
+function param_scanning(metric::Common.Metric,Nwtr::Int64,
+    washout::Int64,Nval::Int64,systems_list::Vector{String},
+    p_list::Vector{Int64},hyparam::Matrix{Tuple{Float64,Float64,Int64,Float64}},nslices::Int64)
+    number_systems = length(systems_list)
     ind_list = Vector{Int64}(undef,number_systems) #list of the indices for the tuples of hyparam
+    Ntotal = size(npzread("$folder_in/$(systems_list[1])_sols_train.npy"),1)-1 #We substract 1 because we had 20001 points.
+    L = Nwtr+Nval
+    S = floor(Int64,(Ntotal-L)/(nslices-1)) #Starting point of the second slice. L+(nslices-1)*S = N
     for i=1:number_systems
         p = p_list[i]
-        u::Matrix{Float64} = npzread("$folder_in/$(systems_list[i])_sols_train.npy")
-        yin = u[2:Nwtr+Nval+1,:] #We define the target as predicting one time step.
-        j = 1
-        for tupla in hyparam
-            esn = ESNmodule.build_ESNModel(tupla,p,Wtype,ESNtype) #RC model
-            weights, x0 = ESNmodule.train(esn,u[1:Nwtr,:],yin[1:Nwtr,:],Nwtr,washout)
-            ytest = ESNmodule.pred_closedloop(esn,u[Nwtr+1,:],weights,x0,Nval)
-            error_[j] = Common.metric_val(metric,yin[Nwtr+1:Nwtr+Nval,:],ytest,Nval)
-            j += 1
+        final_mean = zeros(Float64,length(hyparam))
+        u::Matrix{Float64} = npzread("$folder_in/$(systems_list[i])_sols_train.npy")[:,1:p]
+        for s=1:nslices
+            uin = u[1+(s-1)*S:(s-1)*S+L+1,:]  #we feed one more point for the onestep_ahead_prediction algorithm
+            uin = (uin .- minimum(uin[washout+1:Nwtr,:],dims=1)) ./ (maximum(uin[washout+1:Nwtr,:],dims=1) - minimum(uin[washout+1:Nwtr,:],dims=1))
+            yin = uin[2:L+1,:]
+            j = 1
+            for tupla in hyparam
+                esn = ESNmodule.ESNVanilla(tupla...,p) #RC model
+                weights, x0 = ESNmodule.train(esn,uin[1:Nwtr,:],yin[1:Nwtr,:],Nwtr,washout)
+                ytest = ESNmodule.pred_closedloop(esn,uin[Nwtr+1,:],weights,x0,Nval)
+                error_ = Common.metric_val(metric,yin[Nwtr+1:L,:],ytest,Nval)
+                final_mean[j] += error_ 
+                j += 1
+            end
         end
-        error_[ isnan.(error_)] .= Inf #To filter the NaN's
-        ind_list[i] = argmin(error_)
+        final_mean[ isnan.(final_mean)] .= Inf #To filter the NaN's
+        ind_list[i] = argmin(final_mean)
     end
     return ind_list
 end
-
 
 
 """
@@ -102,8 +80,6 @@ end
     Main function for the optimization of the ESN model
 """
 function main()
-    # Dataset
-    p_list = npzread("$folder_in/dimension_list.npy")
 
     systems_list = String[] #List of the systems in alphabetic order
     open("$folder_in/systems_list.txt", "r") do f
@@ -111,35 +87,46 @@ function main()
             push!(systems_list,ln)
         end
     end
-    number_systems = length(systems_list)
-
     args = get_parse()
-    # Training and validation hyperparameters
+    washout = 5000 
+    Ntrain = 10000
     Nval = 5000
-    washout = 1000
-    Ntrain = 5000
     Nwtr = Ntrain+washout
+    nslices = 5
+    model_name = "ESN"
+
+    if args["metric"] == "Wass"
+        metric = Common.Metric_Wass(); #metric of the validation
+    elseif args["metric"] == "NMSE"
+        metric = Common.Metric_NMSE(); #metric of the validation
+    else
+        error("Metric not recognized. Please choose between 'Wass' and 'NMSE'.")
+    end
+
+    if args["task"] == "Memory"
+        p_list = ones(Int64,length(systems_list))
+        Nr = 500 #Number of neurons
+        namme = "Memory_$(metric.name)"
+    elseif args["task"] == "Memoryless"
+        p_list = npzread("$folder_in/dimension_list.npy")
+        Nr = 300 #Number of neurons
+        namme = "Memoryless_$(metric.name)"
+    else 
+        error("Task not recognized. Please choose between 'Memory' and 'Memoryless'.")
+    end
 
     # ESN hyperparameters
-    Wtype = Symbol(args["Wtype"])
-    model_name = args["ESNtype"] # ESN model
-    ESNtype = Symbol(model_name)
-    Nr_ = [500] #Number of neurons
-    D_ = [0.1] #Density of the reservoir matrix for the Erdos-Renyi case
-    ρ_ = [0.8,0.85,0.9,0.95,1.0,1.05,1.1,1.15,1.2] #Spectral radius of the connectivity matrix
-    g_ = collect(range(0.1,1.0,step=0.1)) #Input strength
-    λ_ = [1e-1,1e-4,1e-7,1e-10,1e-13] #Regularization hyperparameter
-    ϵ_ = collect(range(0.1,1.0,step=0.1)) #Leaking rate
-    b_ = [1e-1,1e-3,1e-5] #Offset strength
-    metric = Common.Metric_Wass(); #metric of the validation
-    allhyparam = (Nr_,D_,ρ_,g_,λ_,ϵ_,b_)
-    hyparam = build_hyparam(allhyparam,ESNtype)
+    ρ_ = collect(range(0.0,1.5,step=0.1)) #Spectral radius of the connectivity matrix
+    λ_ = [1.0e-1,1.0e-2,1.0e-3,1.0e-4,1.0e-5,1.0e-6,1.0e-7,1.0e-8,1.0e-9,1.0e-10,1.0e-11,1.0e-12,1.0e-13] #Regularization hyperparameter
+    g = 1.0
+
+    allhyparam = (ρ_,λ_,Nr,g)
+    
+    hyparam = collect(Iterators.product(allhyparam...))
 
     #Optimization
-    dm_list = param_scanning(metric,Nwtr,washout,Nval,Wtype,ESNtype,systems_list,number_systems,p_list,hyparam)
-    npzwrite("$folder_out/Numerics/dm_list_$(metric.name)_$(model_name)_$(string(Wtype))_Ntrain$(Ntrain)_Nval$(Nval).npy",dm_list)
-
+    ind_list = param_scanning(metric,Nwtr,washout,Nval,systems_list,p_list,hyparam,nslices)
+   npzwrite("$folder_out/Numerics/ind_list_$(namme)_$(model_name).npy",ind_list)
 end 
-
 
 main()

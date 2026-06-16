@@ -6,127 +6,69 @@ include("src/tnmodule.jl")
 import .TNmodule 
 import .TNmodule.Common
 using NPZ # For loading data
-
+using ArgParse
 const folder_in = "data"
 const folder_out = "output"
 
-"""
-    param_scanning(model::TNmodule.TNPSEUDO,metric::Common.Metric,washout,Nval,Ntrain,systems_list,number_systems,D_,p_list,M_)
-    Grid search of the hyperparameters D and M for the TN model.
-    The function returns the indices of the hyperparameters that minimize the metric.
-# Arguments:
-- model: TN model
-- metric: metric for the validation
-- washout: washout for the training
-- Nval: number of validation points
-- Ntrain: number of training points
-- systems_list: list of the systems in alphabetic order
-- number_systems: number of systems
-- D_: list of the hyperparameters D
-- p_list: list of the hyperparameters p
-- M_: list of the hyperparameters M
-# Output:
-- dm_list: indices of the hyperparameters that minimize the metric
-"""
-function param_scanning(model::TNmodule.TNPSEUDO,metric::Common.Metric,washout,Nval,Ntrain,systems_list,number_systems,D_,p_list,M_)
-    error_ = Matrix{Float64}(undef,length(D_),length(M_))
-    dm_list = Matrix{Int64}(undef,2,number_systems) #list of the indices for M_ and D_
-    Nwtr = Ntrain + washout
-    for i=1:number_systems
-        p = p_list[i]
-        l = copy(p) 
-        u::Matrix{Float64} = npzread("$folder_in/$(systems_list[i])_sols_train.npy")
-        yin = u[2:Nwtr+Nval+1,:] #We define the target as predicting one time step.
-        for m in eachindex(M_)
-            n = p*M_[m]+1 
-            U = Common.makeU(u[washout+1:Nwtr,:],M_[m],1) #Only the U for training
-            for d in eachindex(D_)
-                tn = TNmodule.train(model,U,yin[washout+1:Nwtr,:],Ntrain,M_[m],D_[d],n,l) 
-                ytest = TNmodule.onestep_ahead_prediction(model,tn,u[washout+1:Nwtr+Nval+1,:],Ntrain,Nval,M_[m],D_[d],n,l) #we feed "u" because it has Ntotal+1 points (one more for the Nval loop).
-                error_[d,m] = Common.metric_val(metric,yin[Nwtr+1:Nwtr+Nval,:],ytest,Nval)
-            end
-        end
-        error_[ isnan.(error_)] .= Inf #To filter the NaN's
-        min_dm = argmin(error_)
-        dm_list[1,i] = min_dm[1]
-        dm_list[2,i] = min_dm[2]
-    end
-    return dm_list
-end
 
 """
-    param_scanning_increasingD(model::TNmodule.TNPSEUDO,metric::Common.Metric,washout,Nval,Ntrain,systems_list,number_systems,D_,p_list,M_)
-    Grid search of the hyperparameters D and M for the TN model by increasing D, reducing the computation time.
-    The function returns the indices of the hyperparameters that minimize the metric.
-    In our paper, it only reduced in two minutes the total optimization time (from 66 mins to 64 mins), 
-    but it can be useful for larger scannings.
-    
-# Arguments:
-- model: TN model
-- metric: metric for the validation
-- washout: washout for the training
-- Nval: number of validation points
-- Ntrain: number of training points
-- systems_list: list of the systems in alphabetic order
-- number_systems: number of systems
-- D_: list of the hyperparameters D
-- p_list: list of the hyperparameters p
-- M_: list of the hyperparameters M
-# Output:
-- dm_list: indices of the hyperparameters that minimize the metric
+    get_parse()
+    Parse the arguments for the optimization of the ESN model
 """
-function param_scanning_increasingD(model::TNmodule.TNPSEUDO,metric::Common.Metric,washout,Nval,Ntrain,systems_list,number_systems,D_,p_list,M_)
-    error_ = Matrix{Float64}(undef,length(D_),length(M_))
-    dm_list = Matrix{Int64}(undef,2,number_systems) #list of the indices for M_ and D_
+function get_parse()
+    s = ArgParseSettings()
+
+    @add_arg_table! s begin
+        "--metric"
+            help = "Type of metric for the validation"
+            range_tester = in(["Wass","NMSE"])
+            arg_type = String
+            required = true
+
+        "--task"
+            help = "Type of task for the validation"
+            range_tester = in(["Memory","Memoryless"])
+            arg_type = String
+            required = true
+    end
+    return parse_args(ARGS, s)
+end
+
+function param_scanning(model::TNmodule.TNPSEUDO,metric::Common.Metric,
+    washout::Int64,Nval::Int64,Ntrain::Int64,systems_list::Vector{String},
+    p_list::Vector{Int64},D_::Vector{Int64},M_::Vector{Int64},nslices::Int64)
+    number_systems = length(systems_list)
+    ind_list = Matrix{Int64}(undef,2,number_systems) #list of the indices for M_ and D_
+    Ntotal = size(npzread("$folder_in/$(systems_list[1])_sols_train.npy"),1)-1 #We substract 1 because we had 16001 points.
     Nwtr = Ntrain + washout
-    Dmax = maximum(D_)
+    L = Nwtr+Nval
+    S = floor(Int64,(Ntotal-L)/(nslices-1)) #Starting point of the second slice. L+(nslices-1)*S = N
     for i=1:number_systems
         p = p_list[i]
         l = copy(p) 
-        u::Matrix{Float64} = npzread("$folder_in/$(systems_list[i])_sols_train.npy")
-        yin = u[2:Nwtr+Nval+1,:] #We define the target as predicting one time step.
-        TN =TNmodule.MPO(Dmax)
-        for m in eachindex(M_)
-            n = p*M_[m]+1 
-            U = Common.makeU(u[washout+1:Nwtr,:],M_[m],1) #Only the U for training
-            indexD = 1
-            Vt,st,Qt=svd(transpose(U))   
-            St = diagm(st)      
-            TN.n[1,:] = [1,n,1,n]
-            TN.core[1] = reshape(Vt,TN.n[1,:]...)
-            for d=1:Dmax
-                if d==1
-                   continue # need to define Qt out of the if condition
-                else 
-                    rank1 = binomial(d-1+n-1,n-1)
-                    rank2 = binomial(d+n-1,n-1)
-                    Vt,st,Qt =svd(reshape(transpose(Common.dotkron(Qt*St,U)),rank1*n,Ntrain))
-                    TN.n[d,:] = [rank1,n,1,rank2]
-                    TN.core[d] = reshape(Vt[:,1:rank2],TN.n[d,:]...)
-                    St=diagm(st[1:rank2])
-                    Qt=Qt[:,1:rank2]
+        final_mean = zeros(Float64,length(D_),length(M_))
+        u::Matrix{Float64} = npzread("$folder_in/$(systems_list[i])_sols_train.npy")[:,1:p]
+        for j=1:nslices
+            uin = u[1+(j-1)*S:(j-1)*S+L+1,:]  #we feed one more point for the onestep_ahead_prediction algorithm
+            uin = (uin .- minimum(uin[washout+1:Nwtr,:],dims=1)) ./ (maximum(uin[washout+1:Nwtr,:],dims=1) - minimum(uin[washout+1:Nwtr,:],dims=1))
+            yin = uin[2:L+1,:]
+            for m in eachindex(M_)
+                n = p*M_[m]+1 
+                for d in eachindex(D_)
+                    U = Common.makeU(uin[washout-M_[m]+2:Nwtr,:],M_[m],1) #Only the U for training, start at washout-M_[m]+2 to later truncate zeros 
+                    tn = TNmodule.train(model,U[M_[m]:end,:],yin[washout+1:Nwtr,:],Ntrain,M_[m],D_[d],n,l) #U[M_[m]:end,:] to truncate the zeros at the beginning of U
+                    ytest = TNmodule.onestep_ahead_prediction(model,tn,uin[washout+1:L+1,:],Ntrain,Nval,M_[m],D_[d],n,l) #we feed L+1 points (one more for the Nval loop).
+                    error_ = Common.metric_val(metric,yin[Nwtr+1:L,:],ytest,Nval)
+                    final_mean[d,m] += error_# We miss the /nslcies but it's not necessary for argmin()
                 end
-                if d in D_  #In this way you don't need to use consecutive d's
-                    tn_d = TNmodule.MPO(d)
-                    for j=1:d-1
-                        tn_d.n[j,:] = TN.n[j,:]
-                        tn_d.core[j] = TN.core[j]
-                    end
-                    tn_d.core[d]=reshape(reshape(TN.core[d],prod(TN.n[d,1:3]),TN.n[d,end])*inv(St)*transpose(Qt)*yin[washout+1:Nwtr,:],TN.n[d,1],n,l,1)
-                    tn_d.n[d,:]=[TN.n[d,1],n,l,1]
-                    tn_d =TNmodule.roundTN(tn_d,1e-12)
-                    ytest = TNmodule.onestep_ahead_prediction(model,tn_d,u[washout+1:Nwtr+Nval+1,:],Ntrain,Nval,M_[m],D_[indexD],n,l) #we feed "u" because it has Ntotal+1 points (one more for the Nval loop).
-                    error_[indexD,m] = Common.metric_val(metric,yin[Nwtr+1:Nwtr+Nval,:],ytest,Nval)
-                    indexD += 1
-                end 
             end
         end
-        error_[ isnan.(error_)] .= Inf #To filter the NaN's
-        min_dm = argmin(error_)
-        dm_list[1,i] = min_dm[1]
-        dm_list[2,i] = min_dm[2]
+        final_mean[ isnan.(final_mean)] .= Inf #To filter the NaN's
+        min_dm = argmin(final_mean)
+        ind_list[1,i] = min_dm[1]
+        ind_list[2,i] = min_dm[2]
     end
-    return dm_list
+    return ind_list
 end
 
 """
@@ -135,30 +77,44 @@ end
 """
 function main()
     # Dataset
-    p_list = npzread("$folder_in/dimension_list.npy")
-
     systems_list = String[] #List of the systems in alphabetic order
     open("$folder_in/systems_list.txt", "r") do f
         for ln in eachline(f)
             push!(systems_list,ln)
         end
     end
-    number_systems = length(systems_list)
-
-    # Training and validation hyperparameters
+    args = get_parse()
+    washout = 5000 
+    Ntrain = 10000
     Nval = 5000
-    Ntrain = 5000
-    washout = 1000 # Needed to compare with the ESN!
+    nslices = 5
+    model_name = "TN"
 
-    D_ = [2,3,4] #Hyperparameter of the nonlinear degree for the validation
-    M_ = [1,2,3,4] #Hyperparameter of the memory for the validation
+    if args["metric"] == "Wass"
+        metric = Common.Metric_Wass() #metric of the validation
+    elseif args["metric"] == "NMSE"
+        metric = Common.Metric_NMSE() #metric of the validation
+    else
+        error("Metric not recognized. Please choose between 'Wass' and 'NMSE'.")
+    end
+
+    if args["task"] == "Memory"
+        p_list = ones(Int64,length(systems_list))
+        M_ = [1,2,3,4,5,6,7,8,9,10] # For p = 1, M = 10, D = 4, Ntrain > R=1001
+        namme = "Memory_$(metric.name)"
+    elseif args["task"] == "Memoryless"
+        p_list = npzread("$folder_in/dimension_list.npy")
+        M_ = [1,2,3,4] # For p = 4, M = 4, D = 4, Ntrain > R = 4845;  For p = 4, M = 5 , D = 4, Ntrain > R = 10626
+        namme = "Memoryless_$(metric.name)"
+    else 
+        error("Task not recognized. Please choose between 'Memory' and 'Memoryless'.")
+    end
+    D_ = [2,3,4]
     model = TNmodule.Pseudo23() #TN model
-    metric = Common.Metric_Wass(); #metric of the validation
 
     #Optimization
-
-    dm_list = param_scanning(model,metric,washout,Nval,Ntrain,systems_list,number_systems,D_,p_list,M_)
-    npzwrite("$folder_out/Numerics/dm_list_$(metric.name)_$(model.name)_Ntrain$(Ntrain)_Nval$(Nval).npy",dm_list)
+    ind_list = param_scanning(model,metric,washout,Nval,Ntrain,systems_list,p_list,D_,M_,nslices)
+    npzwrite("$folder_out/Numerics/ind_list_$(namme)_$(model_name).npy",ind_list)
 end
 
 main()
